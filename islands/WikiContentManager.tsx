@@ -116,7 +116,7 @@ function FaqTab() {
   return (
     <div className="kb">
       <form className="tds-stack" onSubmit={(e) => { e.preventDefault(); void save(); }}>
-        {/* h2: directly under the page's h1 "Wiki-Inhalte". */}
+        {/* h2: directly under the page's h1 "Wiki". */}
         <h2>{typeof draft.id === "number" ? "FAQ bearbeiten" : "Neue FAQ"}</h2>
         <div className="grid">
           <label>

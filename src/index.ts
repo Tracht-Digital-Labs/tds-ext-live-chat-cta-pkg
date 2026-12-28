@@ -35,7 +35,7 @@ export default defineExtension({
     },
     {
       id: "wiki-content",
-      label: "Wiki-Inhalte",
+      label: "Wiki",
       href: "/wiki-inhalte",
       icon: "book-open",
       group: "support",
@@ -80,7 +80,7 @@ export default defineExtension({
       "live-chat.chats": "Chats",
       "live-chat.faq": "FAQ",
       "live-chat.docs": "Handbücher",
-      "wiki-content.title": "Wiki-Inhalte",
+      "wiki-content.title": "Wiki",
     },
     en: {
       "live-chat.title": "Live chat",
