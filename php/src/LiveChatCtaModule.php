@@ -16,6 +16,8 @@ use Tds\Frontend\Contract\AbstractModule;
 use Tds\Frontend\Contract\ApiDocSource;
 use Tds\Frontend\Contract\Email;
 use Tds\Frontend\Contract\Mailer;
+use Tds\Frontend\Contract\MailTemplate;
+use Tds\Frontend\Contract\MailTemplateSource;
 use Tds\Frontend\Contract\PermissionDef;
 use Tds\Frontend\Contract\SettingDef;
 use Tds\Frontend\Contract\SettingsStore;
@@ -42,7 +44,7 @@ use Tds\Frontend\Contract\ModuleHttp;
  * bubble is activated per frontend AND per feature from the admin Einstellungen
  * with no rebuild — a checkbox matrix of {frontend} × {enabled,chat,faq,docs,contact}.
  */
-final class LiveChatCtaModule extends AbstractModule implements ApiDocSource
+final class LiveChatCtaModule extends AbstractModule implements ApiDocSource, MailTemplateSource
 {
     use ModuleHttp;
 
@@ -78,6 +80,11 @@ final class LiveChatCtaModule extends AbstractModule implements ApiDocSource
             new PermissionDef('wiki:read', 'Wiki-Inhalte ansehen', 'live-chat-cta'),
             new PermissionDef('wiki:write', 'Wiki-Inhalte bearbeiten', 'live-chat-cta'),
         ];
+    }
+
+    public function mailTemplates(): array
+    {
+        return [LiveChatMailTemplates::message(), LiveChatMailTemplates::contact()];
     }
 
     /** @return string[] */
@@ -160,7 +167,7 @@ final class LiveChatCtaModule extends AbstractModule implements ApiDocSource
             $first = trim((string) ($body['message'] ?? ''));
             if ($first !== '') {
                 $repo->addMessage($id, 'visitor', mb_substr($first, 0, 4000));
-                self::notifyAgent($c, $id, $first);
+                self::notifyMessage($c, $id, $first);
             }
             return self::json($res, ['id' => $id, 'token' => $token], 201);
         });
@@ -191,7 +198,7 @@ final class LiveChatCtaModule extends AbstractModule implements ApiDocSource
                 return self::json($res, ['error' => 'body is required'], 422);
             }
             $msgId = $repo->addMessage($id, 'visitor', mb_substr($text, 0, 4000));
-            self::notifyAgent($c, $id, $text);
+            self::notifyMessage($c, $id, $text);
             return self::json($res, ['id' => $msgId], 201);
         });
 
@@ -212,15 +219,23 @@ final class LiveChatCtaModule extends AbstractModule implements ApiDocSource
             if ($ipHash !== null && $repo->recentFromIp($ipHash, self::RATE_WINDOW_SECONDS) >= self::RATE_MAX) {
                 return self::json($res, ['error' => 'Too many requests'], 429);
             }
+            $subject = self::optional($body['subject'] ?? null, 200);
+            $message = mb_substr($message, 0, 10000);
             $id = $repo->create(
                 $name,
                 $email,
-                self::optional($body['subject'] ?? null, 200),
-                mb_substr($message, 0, 10000),
+                $subject,
+                $message,
                 self::frontendKey((string) ($body['frontend'] ?? '')) ?: null,
                 $ipHash,
             );
-            self::notifyAgent($c, 0, "Neue Kontaktanfrage #{$id} von {$name} <{$email}>", $email);
+            self::notifyAgent($c, LiveChatMailTemplates::contact(), [
+                'number' => $id,
+                'name' => $name,
+                'email' => $email,
+                'subject' => $subject,
+                'message' => $message,
+            ], $email);
             return self::json($res, ['id' => $id], 201);
         });
 
@@ -448,7 +463,13 @@ final class LiveChatCtaModule extends AbstractModule implements ApiDocSource
 
     // --- helpers ---------------------------------------------------------------
 
-    private static function notifyAgent(?ContainerInterface $c, int $sessionId, string $preview, ?string $replyTo = null): void
+    private static function notifyMessage(?ContainerInterface $c, int $sessionId, string $text): void
+    {
+        self::notifyAgent($c, LiveChatMailTemplates::message(), ['session' => $sessionId, 'message' => mb_substr($text, 0, 500)]);
+    }
+
+    /** @param array<string,scalar|null> $values */
+    private static function notifyAgent(?ContainerInterface $c, MailTemplate $template, array $values, ?string $replyTo = null): void
     {
         if ($c === null || !$c->has(Mailer::class)) {
             return;
@@ -461,15 +482,7 @@ final class LiveChatCtaModule extends AbstractModule implements ApiDocSource
         if ($to === '' || !$mailer->isConfigured()) {
             return;
         }
-        $subject = $sessionId > 0 ? "Neue Live-Chat-Nachricht (Session #{$sessionId})" : 'Neue Kontaktanfrage';
-        $mailer->send(new Email(
-            $to,
-            '',
-            $subject,
-            '<p>' . nl2br(htmlspecialchars(mb_substr($preview, 0, 500))) . '</p>',
-            mb_substr($preview, 0, 500),
-            $replyTo,
-        ));
+        $mailer->send(Email::fromTemplate($template, $to, '', $values, $replyTo));
     }
 
     /** DB-first (SettingsStore ns), coded-default fallback. Tolerates a null container. */
